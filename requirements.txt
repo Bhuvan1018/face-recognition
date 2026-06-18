@@ -1,0 +1,5 @@
+flask
+numpy
+opencv-python-headless
+mediapipe
+firebase-admin

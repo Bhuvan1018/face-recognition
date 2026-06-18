@@ -2,3 +2,5 @@ firebase-key.json
 face_landmarker.task
 __pycache__/
 *.pyc
+.vercel
+.env*

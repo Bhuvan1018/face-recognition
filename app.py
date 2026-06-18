@@ -1,5 +1,6 @@
 import os
 import base64
+import json
 import numpy as np
 import cv2
 import mediapipe as mp
@@ -14,19 +15,42 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, 'face_landmarker.task')
 FIREBASE_KEY_PATH = os.path.join(BASE_DIR, 'firebase-key.json')
 
-# ☁️ Initialize Firebase Firestore
-if not os.path.exists(FIREBASE_KEY_PATH):
-    print("\n" + "="*60)
-    print("🚨 ERROR: 'firebase-key.json' NOT FOUND!")
-    print(f"Please place your Firebase private key file here: {FIREBASE_KEY_PATH}")
-    print("="*60 + "\n")
-    raise FileNotFoundError("Missing firebase-key.json file.")
+db = None
+users_ref = None
 
-cred = credentials.Certificate(FIREBASE_KEY_PATH)
-firebase_admin.initialize_app(cred)
-db = firestore.client()
-# Reference to our cloud collection
-users_ref = db.collection('registered_faces')
+
+def init_firestore():
+    global db, users_ref
+
+    if db is not None and users_ref is not None:
+        return True
+
+    firebase_key_json = os.environ.get('FIREBASE_KEY_JSON')
+
+    try:
+        if firebase_key_json:
+            cred_data = json.loads(firebase_key_json)
+            cred = credentials.Certificate(cred_data)
+        elif os.path.exists(FIREBASE_KEY_PATH):
+            cred = credentials.Certificate(FIREBASE_KEY_PATH)
+        else:
+            print("Firebase credentials not configured. Set FIREBASE_KEY_JSON or include firebase-key.json.")
+            return False
+
+        if not firebase_admin._apps:
+            firebase_admin.initialize_app(cred)
+
+        db = firestore.client()
+        users_ref = db.collection('registered_faces')
+        return True
+    except Exception as exc:
+        print(f"Firebase initialization failed: {exc}")
+        db = None
+        users_ref = None
+        return False
+
+# ☁️ Initialize Firebase Firestore
+init_firestore()
 
 # Read the MediaPipe model directly into memory buffer
 try:
@@ -59,6 +83,9 @@ def decode_base64_image(image_data):
         return None
 
 def extract_face_vector(rgb_img):
+    if rgb_img is None:
+        return None
+
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_img)
     detection_result = landmarker.detect(mp_image)
     if not detection_result.face_landmarks:
@@ -88,6 +115,9 @@ def register():
     username = data.get('username', '').strip()
     image_data = data.get('image')
 
+    if not init_firestore():
+        return jsonify({"status": "error", "message": "Firebase is not configured on this deployment."}), 503
+
     if not username or not image_data:
         return jsonify({"status": "error", "message": "Missing details."}), 400
 
@@ -113,6 +143,9 @@ def register():
 def verify():
     data = request.json
     image_data = data.get('image')
+
+    if not init_firestore():
+        return jsonify({"status": "error", "message": "Firebase is not configured on this deployment."}), 503
 
     rgb_img = decode_base64_image(image_data)
     live_vector = extract_face_vector(rgb_img)
